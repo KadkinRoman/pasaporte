@@ -361,12 +361,14 @@ def cafe_stars(browser, url, trip):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="проверить публичный релиз с новыми профилями")
+    parser.add_argument("--cafe-only", action="store_true", help="проверить только перенос звёзд за кафе в обеих поездках")
     args = parser.parse_args()
     with (nullcontext(PUBLIC) if args.live else local_release()) as url, sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", args=["--mute-audio"])
         try:
             for trip in ("ar", "us"):
-                course(browser, url, trip)
+                if not args.cafe_only:
+                    course(browser, url, trip)
                 cafe_stars(browser, url, trip)
         finally:
             browser.close()
