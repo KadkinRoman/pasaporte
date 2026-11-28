@@ -1,15 +1,24 @@
 name: Course acceptance
-on: pull_request
+on:
+  pull_request:
+  workflow_run:
+    workflows: ["pages build and deployment", "pages-build-deployment"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   course-release:
+    if: github.event_name == 'pull_request' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -18,4 +27,8 @@ jobs:
       - name: Check installed Chrome
         run: google-chrome --version
       - name: Check both courses and device sync
+        if: github.event_name == 'pull_request'
         run: python -B .github/checks/check-course-release.py
+      - name: Check cafe stars on the published site (Argentina and USA)
+        if: github.event_name == 'workflow_run'
+        run: python -B .github/checks/check-course-release.py --live --cafe-only
