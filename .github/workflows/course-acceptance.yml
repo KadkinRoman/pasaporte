@@ -1,0 +1,21 @@
+name: Course acceptance
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  course-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright
+        run: python -m pip install playwright==1.64.1
+      - name: Check installed Chrome
+        run: google-chrome --version
+      - name: Check both courses and device sync
+        run: python -B .github/checks/check-course-release.py
