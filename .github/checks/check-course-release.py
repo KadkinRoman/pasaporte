@@ -239,7 +239,8 @@ def confirm_normal_repeat(phone, trip, words):
     assert russian in {words[w]['ru'] for w, at in rankings.items() if at == oldest}, russian
 
 
-def course(browser, url, trip):
+@contextmanager
+def devices_for_test(browser, url):
     with browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
                              has_touch=True, locale="ru-RU") as mobile, browser.new_context(
             viewport={"width": 1280, "height": 900}, locale="ru-RU") as desktop:
@@ -250,6 +251,11 @@ def course(browser, url, trip):
             reward = page.locator('#modal [data-act="md-close"]').first
             page.add_locator_handler(reward, lambda button: button.click())
             page.goto(url, wait_until="domcontentloaded")
+        yield phone, pc
+
+
+def course(browser, url, trip):
+    with devices_for_test(browser, url) as (phone, pc):
         phone.locator(f'[data-trip="{trip}"]').tap()
         lessons = phone.locator("#lessons" if trip == "ar" else "#lessons-us")
         words = {w["es"]: w for w in lessons.evaluate("el=>JSON.parse(el.textContent)[0].words")}
@@ -287,6 +293,71 @@ def course(browser, url, trip):
               "оба исправления вернулись на телефон.", flush=True)
 
 
+def cafe_stars(browser, url, trip):
+    lesson = "l6" if trip == "ar" else "u6"
+    order = "Un cortado, por favor." if trip == "ar" else "A latte, please."
+    mistake = "Dos cortados" if trip == "ar" else "Two lattes"
+    args = [trip, lesson]
+    rating = """([trip, id]) => {
+      const root = JSON.parse(localStorage.getItem('castellano-porteno-v1') || '{}');
+      return (trip === 'ar' ? root : root.trips?.us)?.parts?.[id]?.frases?.stars || 0;
+    }"""
+    with devices_for_test(browser, url) as (phone, pc):
+        # Unlock the cafe in the fresh offline profile. Leave its phrases unplayed.
+        phone.evaluate("""([trip, id]) => {
+          const progress = {tramo:3, xp:10000, lessons:{}, parts:{}, hints:{map:true}};
+          for (let n = 1; n < 6; n++) {
+            const key = id[0] + n;
+            progress.lessons[key] = {stars:3, at:1};
+            progress.parts[key] = Object.fromEntries(['palabras','frases','charla'].map(
+              part => [part, {stars:3, at:1}]));
+          }
+          progress.parts[id] = {palabras:{stars:2, at:1}, charla:{stars:3, at:1}};
+          const root = {v:6, trip, trips:{}, mangos:100, energy:90, mood:90,
+                        settings:{nivel:'facil', sound:false}};
+          if (trip === 'ar') Object.assign(root, progress);
+          else root.trips.us = progress;
+          localStorage.setItem('castellano-porteno-v1', JSON.stringify(root));
+          localStorage.setItem('pp-trip-menu','chosen');
+        }""", args)
+        phone.reload(wait_until="domcontentloaded")
+        code = create_code(phone)
+        assert phone.evaluate(rating, args) == pc.evaluate(rating, args) == 0
+        for page, expected in ((phone, 2), (pc, 3)):
+            if page == pc:
+                join(pc, code)
+                ticket = pc.locator(f'[data-trip="{trip}"]')
+                if ticket.is_visible():
+                    ticket.click()
+                assert pc.evaluate(rating, args) == 2, f"{trip}: ПК не получил две звезды"
+            page.locator("#tab-ruta").click()
+            page.locator('[data-lesson="5"]').first.click()
+            if page == pc:
+                page.locator('[data-act="repeat-part"][data-part="frases"]').click()
+            page.evaluate(DRIVER)
+            answers = [(mistake, "bad"), (order, "ok")] if page == phone else [(order, "ok")]
+            for text, result in answers:
+                report = page.evaluate("()=>__drive({lesson:5,stopAt:'Заказ в кафе'})")
+                assert not report["issues"], report["issues"]
+                page.locator("#cafe-order").fill(text)
+                page.locator("#lsf button").click()
+                expect(page.locator("#lsf .sheet." + result)).to_be_visible()
+            report = page.evaluate("()=>__drive({lesson:5})")
+            assert not report["issues"], report["issues"]
+            expect(page.locator(".big-stars svg.on")).to_have_count(expected)
+            assert page.evaluate(rating, args) == expected
+            page.locator('#lsf [data-act="close"]').click()
+            page.locator("#tab-stats").click()
+            expect(page.locator("#sync-text")).to_contain_text("Прогресс сохранён на сервере", timeout=50000)
+        phone.reload(wait_until="domcontentloaded")
+        phone.wait_for_function("args => (" + rating + ")(args) === 3", arg=args, timeout=50000)
+        phone.locator("#tab-ruta").click()
+        stars = phone.locator('.mstop:has([data-lesson="5"]) .stars')
+        expect(stars).to_be_visible()
+        expect(stars).to_have_attribute("aria-label", "3 из 3 звёзд")
+        print(f"{trip.upper()} OK: кафе — 2 звезды с телефона на ПК, 3 после повтора вернулись на телефон.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="проверить публичный релиз с новыми профилями")
@@ -296,6 +367,7 @@ def main():
         try:
             for trip in ("ar", "us"):
                 course(browser, url, trip)
+                cafe_stars(browser, url, trip)
         finally:
             browser.close()
 
